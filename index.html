@@ -18,18 +18,50 @@
     <textarea id="message" rows="4"></textarea>
     <button type="submit">Разобрать заявку</button>
   </form>
-  <pre id="result" aria-live="polite"></pre>
+  <p id="status" aria-live="polite"></p>
+  <dl id="result" hidden>
+    <dt>Тема</dt><dd id="topic"></dd>
+    <dt>Черновик ответа</dt><dd><pre id="draft"></pre></dd>
+  </dl>
   <script type="module">
     const form = document.querySelector("form");
+    const status = document.querySelector("#status");
     const result = document.querySelector("#result");
+    const TOPIC_LABELS = { delivery: "Доставка", pricing: "Цены", other: "Другое" };
+    const MANUAL_MESSAGE = "Не удалось разобрать заявку автоматически. Определите тему и подготовьте ответ вручную.";
+    let lastRequest = 0;
+
+    function show(message, data) {
+      status.textContent = message;
+      // Always reset the previous draft, so a stale one can never be sent by mistake.
+      document.querySelector("#topic").textContent = data ? TOPIC_LABELS[data.topic] : "";
+      document.querySelector("#draft").textContent = data ? data.draft : "";
+      result.hidden = !data;
+    }
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const reply = await fetch("/api/triage", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: document.querySelector("#message").value }),
-      });
-      result.textContent = JSON.stringify(await reply.json(), null, 2);
+      const text = document.querySelector("#message").value;
+      if (!text.trim()) return show("Введите текст заявки.");
+
+      const id = ++lastRequest;
+      show("Разбираю заявку…");
+      let body;
+      try {
+        const reply = await fetch("/api/triage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        });
+        body = await reply.json();
+      } catch {
+        body = { status: "manual_review" };
+      }
+      if (id !== lastRequest) return; // a newer request was sent: ignore this answer
+
+      if (body.status === "ready") show("Проверьте черновик перед отправкой клиенту.", body);
+      else if (body.status === "invalid_input") show("Введите текст заявки.");
+      else show(MANUAL_MESSAGE);
     });
   </script>
 </body>
